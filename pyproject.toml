@@ -10,11 +10,9 @@ readme.content-type = "text/markdown"
 readme.file = "README.md"
 license = { text = "MIT" }
 authors = [ { name = "OpenAI" } ]
-requires-python = ">=3.8"
+requires-python = ">=3.10"
 classifiers = [
   "Programming Language :: Python :: 3 :: Only",
-  "Programming Language :: Python :: 3.8",
-  "Programming Language :: Python :: 3.9",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
@@ -36,18 +34,19 @@ dependencies = [
 optional-dependencies.dev = [ "black", "flake8", "isort", "pytest", "scipy" ]
 urls = { Homepage = "https://github.com/openai/whisper" }
 scripts.whisper = "whisper.transcribe:cli"
-scripts.whisper-gui = "gui.app:run"
+scripts.whisper-gui = "src.gui.app:run"
 
 [tool.setuptools]
-py-modules = [ "whisper", "gui" ]
 include-package-data = true
+
+[tool.setuptools.packages.find]
+where = [ "." ]
+include = [ "whisper*", "src*" ]
+exclude = [ "tests*" ]
+namespaces = false
 
 [tool.setuptools.dynamic]
 version = { attr = "whisper.version.__version__" }
-
-[tool.setuptools.packages.find]
-exclude = [ "tests*" ]
-namespaces = false
 
 [tool.black]
 

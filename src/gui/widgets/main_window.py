@@ -1,11 +1,13 @@
 """Main window for Whisper GUI."""
 
-from pathlib import Path
+from __future__ import annotations
 
-import torch
+from pathlib import Path
+from typing import Any
+
 from loguru import logger
-from PySide6.QtCore import Qt, QThread, Signal
-from PySide6.QtGui import QFont
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction, QCloseEvent
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -17,12 +19,14 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QProgressBar,
     QPushButton,
     QRadioButton,
     QSizePolicy,
     QStackedWidget,
+    QSystemTrayIcon,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -30,14 +34,19 @@ from PySide6.QtWidgets import (
 
 import whisper
 
-from .hotkeys import GlobalHotkeyManager
-from .sounds import play_start_recording, play_stop_recording, play_transcription_complete
-from .microphone import LiveTranscriptionThread
-from .utils import get_available_devices, get_input_devices
-from .worker import TranscriptionThread
+from ..core.settings import get_settings
+from ..core.utils import get_available_devices, get_input_devices
+from ..services.hotkeys import GlobalHotkeyManager
+from ..services.sounds import (
+    play_start_recording,
+    play_stop_recording,
+    play_transcription_complete,
+)
+from ..styles import get_theme, PALETTES
+from ..workers import LiveTranscriptionThread, ModelLoaderThread, TranscriptionThread
 
 # Model info with approximate sizes
-MODEL_INFO = {
+MODEL_INFO: dict[str, str] = {
     "tiny": "~39M parameters, fastest",
     "tiny.en": "~39M parameters, English-only",
     "base": "~74M parameters, fast",
@@ -55,7 +64,7 @@ MODEL_INFO = {
 }
 
 # Languages supported by Whisper
-LANGUAGES = {
+LANGUAGES: dict[str, str | None] = {
     "Auto-detect": None,
     "English": "en",
     "Chinese": "zh",
@@ -150,61 +159,91 @@ LANGUAGES = {
 }
 
 
-class ModelLoaderThread(QThread):
-    """Thread to load a model in the background."""
-
-    progress = Signal(str)
-    finished = Signal(object, str, str)  # model, model_name, device
-    error = Signal(str)
-
-    def __init__(self, model_name: str, device: str, parent=None):
-        super().__init__(parent)
-        self.model_name = model_name
-        self.device = device
-
-    def run(self):
-        try:
-            from .utils import get_local_model_path
-
-            self.progress.emit(f"Loading model '{self.model_name}'...")
-            logger.info(f"Preloading model: {self.model_name} on {self.device}")
-
-            local_path = get_local_model_path(self.model_name)
-            if local_path:
-                model = whisper.load_model(local_path, device=self.device)
-            else:
-                model = whisper.load_model(self.model_name, device=self.device)
-
-            logger.info(f"Model '{self.model_name}' loaded successfully")
-            self.finished.emit(model, self.model_name, self.device)
-        except Exception as e:
-            logger.error(f"Failed to load model: {e}")
-            self.error.emit(str(e))
-
-
 class MainWindow(QMainWindow):
     """Main application window."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
-        self.transcription_thread = None
-        self.live_thread = None
-        self._cached_model = None
-        self._cached_model_name = None
-        self._cached_model_device = None
-        self._model_loader_thread = None
+        self.settings = get_settings()
+        self.transcription_thread: TranscriptionThread | None = None
+        self.live_thread: LiveTranscriptionThread | None = None
+        self._cached_model: Any = None
+        self._cached_model_name: str | None = None
+        self._cached_model_device: str | None = None
+        self._model_loader_thread: ModelLoaderThread | None = None
+        self._force_quit = False
+        
         self._setup_ui()
+        self._setup_system_tray()
         self._setup_hotkeys()
+        self._load_settings()
         self._preload_current_model()
         logger.info("Whisper GUI initialized")
 
-    def _setup_hotkeys(self):
+    def _setup_hotkeys(self) -> None:
         """Set up global hotkeys."""
-        self.hotkey_manager = GlobalHotkeyManager(self)
+        hotkey = self.settings.get_hotkey()
+        self.hotkey_manager = GlobalHotkeyManager(self, hotkey=hotkey)
         self.hotkey_manager.toggle_recording.connect(self._on_hotkey_toggle_recording)
         self.hotkey_manager.start()
 
-    def _on_hotkey_toggle_recording(self):
+    def _setup_system_tray(self) -> None:
+        """Set up system tray icon and menu."""
+        self.tray_icon = QSystemTrayIcon(self)
+        
+        # Use application icon or create a simple one
+        icon = self.style().standardIcon(self.style().StandardPixmap.SP_MediaVolume)
+        self.tray_icon.setIcon(icon)
+        self.tray_icon.setToolTip("Whisper - Speech to Text")
+        
+        # Create tray menu
+        tray_menu = QMenu()
+        
+        # Show/Hide action
+        self.show_action = QAction("Show Window", self)
+        self.show_action.triggered.connect(self._show_from_tray)
+        tray_menu.addAction(self.show_action)
+        
+        # Recording toggle action
+        hotkey = self.settings.get_hotkey()
+        self.record_action = QAction(f"Toggle Recording ({hotkey})", self)
+        self.record_action.triggered.connect(self._on_hotkey_toggle_recording)
+        tray_menu.addAction(self.record_action)
+        
+        tray_menu.addSeparator()
+        
+        # Quit action
+        quit_action = QAction("Quit", self)
+        quit_action.triggered.connect(self._quit_from_tray)
+        tray_menu.addAction(quit_action)
+        
+        self.tray_icon.setContextMenu(tray_menu)
+        
+        # Double-click to show window
+        self.tray_icon.activated.connect(self._on_tray_activated)
+        
+        # Show tray icon
+        self.tray_icon.show()
+        logger.info("System tray icon initialized")
+
+    def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        """Handle tray icon activation."""
+        if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
+            self._show_from_tray()
+
+    def _show_from_tray(self) -> None:
+        """Show and restore window from tray."""
+        self.show()
+        self.setWindowState(self.windowState() & ~Qt.WindowMinimized | Qt.WindowActive)
+        self.activateWindow()
+        self.raise_()
+
+    def _quit_from_tray(self) -> None:
+        """Quit application from tray menu."""
+        self._force_quit = True
+        self.close()
+
+    def _on_hotkey_toggle_recording(self) -> None:
         """Handle global hotkey to toggle recording."""
         # Switch to microphone mode if not already
         if not self.mic_radio.isChecked():
@@ -212,11 +251,100 @@ class MainWindow(QMainWindow):
         
         # Toggle recording
         self._toggle_recording()
+        
+        # Show notification if minimized
+        if not self.isVisible() or self.isMinimized():
+            if self.live_thread and self.live_thread.isRunning():
+                self.tray_icon.showMessage(
+                    "Whisper",
+                    "Recording started...",
+                    QSystemTrayIcon.MessageIcon.Information,
+                    1000
+                )
 
-    def _setup_ui(self):
+    def _load_settings(self) -> None:
+        """Load saved settings into UI."""
+        # Model
+        saved_model = self.settings.get_model()
+        idx = self.model_combo.findData(saved_model)
+        if idx >= 0:
+            self.model_combo.setCurrentIndex(idx)
+        
+        # Language
+        saved_lang = self.settings.get_language()
+        idx = self.language_combo.findData(saved_lang)
+        if idx >= 0:
+            self.language_combo.setCurrentIndex(idx)
+        
+        # Task
+        saved_task = self.settings.get_task()
+        idx = self.task_combo.findData(saved_task)
+        if idx >= 0:
+            self.task_combo.setCurrentIndex(idx)
+        
+        # Device
+        saved_device = self.settings.get_device()
+        if saved_device:
+            idx = self.device_combo.findData(saved_device)
+            if idx >= 0:
+                self.device_combo.setCurrentIndex(idx)
+        
+        # Input device
+        saved_input = self.settings.get_input_device()
+        if saved_input is not None:
+            idx = self.input_device_combo.findData(saved_input)
+            if idx >= 0:
+                self.input_device_combo.setCurrentIndex(idx)
+        
+        # Output options
+        self.lowercase_checkbox.setChecked(self.settings.get_lowercase())
+        self.no_period_checkbox.setChecked(self.settings.get_no_period())
+        
+        # Tray options
+        self.minimize_to_tray_checkbox.setChecked(self.settings.get_minimize_to_tray())
+        
+        # Theme
+        saved_theme = self.settings.get_theme()
+        idx = self.theme_combo.findData(saved_theme)
+        if idx >= 0:
+            self.theme_combo.setCurrentIndex(idx)
+        
+        # Window geometry
+        geometry = self.settings.get_window_geometry()
+        if geometry:
+            self.restoreGeometry(geometry)
+        
+        logger.info("Settings loaded")
+
+    def _save_settings(self) -> None:
+        """Save current UI state to settings."""
+        self.settings.set_model(self.model_combo.currentData())
+        self.settings.set_language(self.language_combo.currentData())
+        self.settings.set_task(self.task_combo.currentData())
+        self.settings.set_device(self.device_combo.currentData())
+        self.settings.set_input_device(self.input_device_combo.currentData())
+        self.settings.set_lowercase(self.lowercase_checkbox.isChecked())
+        self.settings.set_no_period(self.no_period_checkbox.isChecked())
+        self.settings.set_minimize_to_tray(self.minimize_to_tray_checkbox.isChecked())
+        self.settings.set_theme(self.theme_combo.currentData())
+        self.settings.save_window_geometry(self.saveGeometry())
+        self.settings.sync()
+        logger.debug("Settings saved")
+
+    def _on_theme_changed(self) -> None:
+        """Handle theme selection change."""
+        theme_name = self.theme_combo.currentData()
+        if theme_name and theme_name in PALETTES:
+            from ..styles import Theme, set_theme
+            theme = Theme(palette=PALETTES[theme_name])
+            set_theme(theme)
+            theme.apply_to_app(QApplication.instance())
+            self._save_settings()
+
+    def _setup_ui(self) -> None:
         """Set up the user interface."""
         self.setWindowTitle("Whisper - Speech to Text")
-        self.setMinimumSize(800, 650)
+        self.setMinimumSize(800, 750)
 
         # Central widget
         central = QWidget()
@@ -238,7 +366,7 @@ class MainWindow(QMainWindow):
             self.model_combo.addItem(f"{model} - {info}" if info else model, model)
         self.model_combo.setCurrentIndex(
             self.model_combo.findData("turbo")
-        )  # Default to turbo
+        )
         self.model_combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         model_row.addWidget(self.model_combo)
         settings_layout.addLayout(model_row)
@@ -252,7 +380,7 @@ class MainWindow(QMainWindow):
             self.language_combo.addItem(name, code)
         self.language_combo.setCurrentIndex(
             self.language_combo.findData("en")
-        )  # Default to English
+        )
         self.language_combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         lang_task_row.addWidget(self.language_combo)
 
@@ -267,17 +395,28 @@ class MainWindow(QMainWindow):
 
         settings_layout.addLayout(lang_task_row)
 
-        # Device row - now with actual CPU/GPU names
-        device_row = QHBoxLayout()
-        device_row.addWidget(QLabel("Device:"))
+        # Device and Theme row
+        device_theme_row = QHBoxLayout()
+        
+        device_theme_row.addWidget(QLabel("Device:"))
         self.device_combo = QComboBox()
         devices = get_available_devices()
         for display_name, device_id in devices:
             self.device_combo.addItem(display_name, device_id)
-        # GPU is already first if available, so index 0 is the default
         self.device_combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        device_row.addWidget(self.device_combo)
-        settings_layout.addLayout(device_row)
+        device_theme_row.addWidget(self.device_combo)
+        
+        device_theme_row.addSpacing(20)
+        
+        device_theme_row.addWidget(QLabel("Theme:"))
+        self.theme_combo = QComboBox()
+        for name in PALETTES.keys():
+            self.theme_combo.addItem(name.capitalize(), name)
+        self.theme_combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.theme_combo.currentIndexChanged.connect(self._on_theme_changed)
+        device_theme_row.addWidget(self.theme_combo)
+        
+        settings_layout.addLayout(device_theme_row)
 
         # Output options row
         options_row = QHBoxLayout()
@@ -286,11 +425,24 @@ class MainWindow(QMainWindow):
         self.no_period_checkbox = QCheckBox("Remove trailing period")
         options_row.addWidget(self.no_period_checkbox)
         options_row.addStretch()
+        
+        # Tray option
+        self.minimize_to_tray_checkbox = QCheckBox("Minimize to tray")
+        self.minimize_to_tray_checkbox.setChecked(True)
+        options_row.addWidget(self.minimize_to_tray_checkbox)
+        
         settings_layout.addLayout(options_row)
 
-        # Connect model/device changes to preload
+        # Connect model/device changes to preload and save
         self.model_combo.currentIndexChanged.connect(self._preload_current_model)
+        self.model_combo.currentIndexChanged.connect(self._save_settings)
         self.device_combo.currentIndexChanged.connect(self._preload_current_model)
+        self.device_combo.currentIndexChanged.connect(self._save_settings)
+        self.language_combo.currentIndexChanged.connect(self._save_settings)
+        self.task_combo.currentIndexChanged.connect(self._save_settings)
+        self.lowercase_checkbox.toggled.connect(self._save_settings)
+        self.no_period_checkbox.toggled.connect(self._save_settings)
+        self.minimize_to_tray_checkbox.toggled.connect(self._save_settings)
 
         layout.addWidget(settings_group)
 
@@ -343,6 +495,7 @@ class MainWindow(QMainWindow):
         for name, device_id in get_input_devices():
             self.input_device_combo.addItem(name, device_id)
         self.input_device_combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.input_device_combo.currentIndexChanged.connect(self._save_settings)
         input_device_row.addWidget(self.input_device_combo)
         mic_panel_layout.addLayout(input_device_row)
 
@@ -354,6 +507,7 @@ class MainWindow(QMainWindow):
         self.level_bar.setValue(0)
         self.level_bar.setTextVisible(False)
         self.level_bar.setMaximumHeight(20)
+        self.level_bar.setProperty("level", True)  # For styling
         level_row.addWidget(self.level_bar)
         mic_panel_layout.addLayout(level_row)
 
@@ -399,6 +553,7 @@ class MainWindow(QMainWindow):
         self.cancel_btn.setMinimumHeight(36)
         self.cancel_btn.clicked.connect(self._cancel_transcription)
         self.cancel_btn.setEnabled(False)
+        self.cancel_btn.setProperty("secondary", True)  # For styling
         btn_row.addWidget(self.cancel_btn)
 
         btn_row.addStretch()
@@ -422,7 +577,6 @@ class MainWindow(QMainWindow):
 
         self.output_text = QTextEdit()
         self.output_text.setReadOnly(True)
-        self.output_text.setFont(QFont("Consolas", 10))
         self.output_text.setPlaceholderText(
             "Transcription will appear here after processing..."
         )
@@ -438,13 +592,14 @@ class MainWindow(QMainWindow):
 
         save_btn = QPushButton("Save to File")
         save_btn.clicked.connect(self._save_output)
+        save_btn.setProperty("secondary", True)
         output_btn_row.addWidget(save_btn)
 
         output_layout.addLayout(output_btn_row)
 
         layout.addWidget(output_group, stretch=1)
 
-    def _on_source_changed(self, checked: bool):
+    def _on_source_changed(self, checked: bool) -> None:
         """Handle audio source radio button change."""
         if self.file_radio.isChecked():
             self.source_stack.setCurrentIndex(0)
@@ -453,7 +608,7 @@ class MainWindow(QMainWindow):
             self.source_stack.setCurrentIndex(1)
             self.file_action_widget.setVisible(False)
 
-    def _browse_file(self):
+    def _browse_file(self) -> None:
         """Open file dialog to select audio file."""
         file_path, _ = QFileDialog.getOpenFileName(
             self,
@@ -465,7 +620,7 @@ class MainWindow(QMainWindow):
             self.file_path_edit.setText(file_path)
             logger.info(f"Selected file: {file_path}")
 
-    def _start_transcription(self):
+    def _start_transcription(self) -> None:
         """Start the transcription process for file."""
         audio_path = self.file_path_edit.text()
         if not audio_path:
@@ -502,21 +657,21 @@ class MainWindow(QMainWindow):
         self.transcription_thread.finished.connect(self._on_thread_done)
         self.transcription_thread.start()
 
-    def _cancel_transcription(self):
+    def _cancel_transcription(self) -> None:
         """Cancel the ongoing transcription."""
         if self.transcription_thread:
             self.transcription_thread.cancel()
             self.status_label.setText("Cancelling...")
             logger.info("Transcription cancelled by user")
 
-    def _toggle_recording(self):
+    def _toggle_recording(self) -> None:
         """Toggle microphone recording on/off."""
         if self.live_thread and self.live_thread.isRunning():
             self._stop_recording()
         else:
             self._start_recording()
 
-    def _start_recording(self):
+    def _start_recording(self) -> None:
         """Start microphone recording."""
         model_name = self.model_combo.currentData()
         language = self.language_combo.currentData()
@@ -541,47 +696,50 @@ class MainWindow(QMainWindow):
             model_name, language, task, device, input_device, cached_model, parent=self
         )
         self.live_thread.progress.connect(self._on_progress)
-        self.live_thread.progress.connect(self._on_recording_ready)
+        self.live_thread.recording_started.connect(self._on_recording_started)
         self.live_thread.level.connect(self._on_audio_level)
         self.live_thread.final_transcription.connect(self._on_finished)
         self.live_thread.error.connect(self._on_live_error)
         self.live_thread.finished.connect(self._on_live_done)
         self.live_thread.start()
 
-    def _on_recording_ready(self, message: str):
-        """Enable stop button once recording starts."""
-        if "Recording" in message:
-            self.record_btn.setText("⏹ Stop Recording")
-            self.record_btn.setStyleSheet("background-color: #d32f2f; color: white;")
-            self.record_btn.setEnabled(True)
-            self.recording_status.setText("Recording... Click Stop when done.")
-            play_start_recording()  # Audio notification
+    def _on_recording_started(self) -> None:
+        """Handle recording started signal."""
+        self.record_btn.setText("⏹ Stop Recording")
+        self.record_btn.setProperty("recording", True)
+        self.record_btn.style().unpolish(self.record_btn)
+        self.record_btn.style().polish(self.record_btn)
+        self.record_btn.setEnabled(True)
+        self.recording_status.setText("Recording... Click Stop when done.")
+        play_start_recording()
 
-    def _stop_recording(self):
+    def _stop_recording(self) -> None:
         """Stop recording and transcribe."""
         if self.live_thread:
             self.recording_status.setText("Stopping and transcribing...")
             self.record_btn.setEnabled(False)
-            play_stop_recording()  # Audio notification
+            play_stop_recording()
             self.live_thread.stop_recording()
 
-    def _on_audio_level(self, level: float):
+    def _on_audio_level(self, level: float) -> None:
         """Update audio level meter."""
         # Scale level (0-1) to percentage, with some amplification
         scaled = min(100, int(level * 500))
         self.level_bar.setValue(scaled)
 
-    def _on_live_error(self, error_msg: str):
+    def _on_live_error(self, error_msg: str) -> None:
         """Handle live transcription error."""
         self.status_label.setText(f"Error: {error_msg}")
         self.recording_status.setText(f"Error: {error_msg}")
         QMessageBox.critical(self, "Error", f"Recording failed:\n{error_msg}")
         logger.error(f"Live transcription error: {error_msg}")
 
-    def _on_live_done(self):
+    def _on_live_done(self) -> None:
         """Handle live transcription thread completion."""
         self.record_btn.setText("🎤 Start Recording")
-        self.record_btn.setStyleSheet("")
+        self.record_btn.setProperty("recording", False)
+        self.record_btn.style().unpolish(self.record_btn)
+        self.record_btn.style().polish(self.record_btn)
         self.record_btn.setEnabled(True)
         self.recording_status.setText("Ready to record")
         self.level_bar.setValue(0)
@@ -589,12 +747,12 @@ class MainWindow(QMainWindow):
         self.progress_bar.setValue(100)
         self.live_thread = None
 
-    def _on_progress(self, message: str):
+    def _on_progress(self, message: str) -> None:
         """Handle progress updates."""
         self.status_label.setText(message)
         self.progress_bar.setFormat(message)
 
-    def _on_finished(self, result: dict):
+    def _on_finished(self, result: dict) -> None:
         """Handle successful transcription."""
         text = result.get("text", "").strip()
         language = result.get("language", "unknown")
@@ -606,12 +764,22 @@ class MainWindow(QMainWindow):
         self.status_label.setText(f"Done! Detected language: {language} (copied to clipboard)")
         self.progress_bar.setFormat(f"Complete - Language: {language}")
         logger.info(f"Transcription complete, language: {language}")
-        play_transcription_complete()  # Audio notification
+        play_transcription_complete()
 
         # Auto-copy to clipboard
         if text:
             QApplication.clipboard().setText(text)
             logger.info("Transcription auto-copied to clipboard")
+        
+        # Show tray notification if minimized
+        if not self.isVisible() or self.isMinimized():
+            preview = text[:50] + "..." if len(text) > 50 else text
+            self.tray_icon.showMessage(
+                "Transcription Complete",
+                preview,
+                QSystemTrayIcon.MessageIcon.Information,
+                3000
+            )
 
     def _apply_text_options(self, text: str) -> str:
         """Apply output options to the transcribed text."""
@@ -621,7 +789,7 @@ class MainWindow(QMainWindow):
             text = text[:-1]
         return text
 
-    def _on_error(self, error_msg: str):
+    def _on_error(self, error_msg: str) -> None:
         """Handle transcription error."""
         self.status_label.setText(f"Error: {error_msg}")
         self.progress_bar.setFormat("Error")
@@ -629,7 +797,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Error", f"Transcription failed:\n{error_msg}")
         logger.error(f"Transcription error: {error_msg}")
 
-    def _on_thread_done(self):
+    def _on_thread_done(self) -> None:
         """Handle thread completion (cleanup)."""
         self.transcribe_btn.setEnabled(True)
         self.cancel_btn.setEnabled(False)
@@ -637,7 +805,7 @@ class MainWindow(QMainWindow):
         self.progress_bar.setValue(100)
         self.transcription_thread = None
 
-    def _copy_output(self):
+    def _copy_output(self) -> None:
         """Copy transcription to clipboard."""
         text = self.output_text.toPlainText()
         if text:
@@ -645,7 +813,7 @@ class MainWindow(QMainWindow):
             self.status_label.setText("Copied to clipboard!")
             logger.info("Output copied to clipboard")
 
-    def _save_output(self):
+    def _save_output(self) -> None:
         """Save transcription to file."""
         text = self.output_text.toPlainText()
         if not text:
@@ -663,7 +831,7 @@ class MainWindow(QMainWindow):
             self.status_label.setText(f"Saved to {file_path}")
             logger.info(f"Output saved to: {file_path}")
 
-    def _preload_current_model(self):
+    def _preload_current_model(self) -> None:
         """Preload the currently selected model in the background."""
         model_name = self.model_combo.currentData()
         device = self.device_combo.currentData()
@@ -690,11 +858,11 @@ class MainWindow(QMainWindow):
         self._model_loader_thread.error.connect(self._on_model_load_error)
         self._model_loader_thread.start()
 
-    def _on_model_load_progress(self, message: str):
+    def _on_model_load_progress(self, message: str) -> None:
         """Handle model loading progress."""
         self.status_label.setText(message)
 
-    def _on_model_loaded(self, model, model_name: str, device: str):
+    def _on_model_loaded(self, model: Any, model_name: str, device: str) -> None:
         """Handle model loaded successfully."""
         self._cached_model = model
         self._cached_model_name = model_name
@@ -705,7 +873,7 @@ class MainWindow(QMainWindow):
         self.progress_bar.setFormat(f"Model '{model_name}' loaded")
         logger.info(f"Model '{model_name}' cached and ready")
 
-    def _on_model_load_error(self, error_msg: str):
+    def _on_model_load_error(self, error_msg: str) -> None:
         """Handle model loading error."""
         self.status_label.setText(f"Failed to load model: {error_msg}")
         self.progress_bar.setMaximum(100)
@@ -713,7 +881,7 @@ class MainWindow(QMainWindow):
         self.progress_bar.setFormat("Model load failed")
         logger.error(f"Model preload failed: {error_msg}")
 
-    def get_cached_model(self):
+    def get_cached_model(self) -> Any | None:
         """Get the cached model if it matches current settings."""
         model_name = self.model_combo.currentData()
         device = self.device_combo.currentData()
@@ -721,8 +889,35 @@ class MainWindow(QMainWindow):
             return self._cached_model
         return None
 
-    def closeEvent(self, event):
+    def changeEvent(self, event) -> None:
+        """Handle window state changes."""
+        super().changeEvent(event)
+        # Minimize to tray if enabled
+        if event.type() == event.Type.WindowStateChange:
+            if self.isMinimized() and self.minimize_to_tray_checkbox.isChecked():
+                event.ignore()
+                self.hide()
+                self.tray_icon.showMessage(
+                    "Whisper",
+                    f"Running in background. Use {self.settings.get_hotkey()} to record.",
+                    QSystemTrayIcon.MessageIcon.Information,
+                    2000
+                )
+
+    def closeEvent(self, event: QCloseEvent) -> None:
         """Handle window close."""
+        # If minimize to tray is enabled and not force quit, minimize instead
+        if self.minimize_to_tray_checkbox.isChecked() and not self._force_quit:
+            event.ignore()
+            self.hide()
+            self.tray_icon.showMessage(
+                "Whisper",
+                f"Running in background. Use {self.settings.get_hotkey()} to record.",
+                QSystemTrayIcon.MessageIcon.Information,
+                2000
+            )
+            return
+
         # Check file transcription
         if self.transcription_thread and self.transcription_thread.isRunning():
             reply = QMessageBox.question(
@@ -757,6 +952,9 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
 
+        # Save settings before exit
+        self._save_settings()
+
         # Stop hotkey manager
         self.hotkey_manager.stop()
 
@@ -764,5 +962,8 @@ class MainWindow(QMainWindow):
         if self._model_loader_thread and self._model_loader_thread.isRunning():
             self._model_loader_thread.quit()
             self._model_loader_thread.wait(1000)
+
+        # Hide tray icon
+        self.tray_icon.hide()
 
         event.accept()

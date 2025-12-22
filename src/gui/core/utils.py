@@ -1,5 +1,7 @@
 """Utility functions for Whisper GUI."""
 
+from __future__ import annotations
+
 import platform
 from pathlib import Path
 
@@ -7,11 +9,16 @@ import torch
 from loguru import logger
 
 
-def get_weights_dir() -> Path:
-    """Get the local weights directory."""
-    # Get the project root (parent of gui folder)
+def get_weights_dir() -> Path | None:
+    """Get the local weights directory.
+    
+    Returns:
+        Path to weights directory if it exists, None otherwise.
+    """
+    # Get the project root (parent of src/gui folder)
     gui_dir = Path(__file__).parent
-    project_root = gui_dir.parent
+    src_dir = gui_dir.parent
+    project_root = src_dir.parent.parent  # src/gui -> src -> project root
     weights_dir = project_root / "weights"
     
     if weights_dir.exists():
@@ -24,7 +31,11 @@ def get_weights_dir() -> Path:
 def get_local_model_path(model_name: str) -> str | None:
     """Get path to local model file if it exists.
     
-    Returns the full path to the model file, or None if not found locally.
+    Args:
+        model_name: Name of the model (e.g., "turbo", "base.en")
+    
+    Returns:
+        Full path to the model file, or None if not found locally.
     """
     weights_dir = get_weights_dir()
     if not weights_dir:
@@ -47,7 +58,11 @@ def get_local_model_path(model_name: str) -> str | None:
 
 
 def get_cpu_name() -> str:
-    """Get the CPU name/model."""
+    """Get the CPU name/model.
+    
+    Returns:
+        Human-readable CPU name.
+    """
     try:
         if platform.system() == "Windows":
             import winreg
@@ -67,7 +82,11 @@ def get_cpu_name() -> str:
 
 
 def get_gpu_name() -> str | None:
-    """Get the GPU name if CUDA is available."""
+    """Get the GPU name if CUDA is available.
+    
+    Returns:
+        GPU name string, or None if no GPU available.
+    """
     try:
         if torch.cuda.is_available():
             return torch.cuda.get_device_name(0)
@@ -77,12 +96,13 @@ def get_gpu_name() -> str | None:
 
 
 def get_available_devices() -> list[tuple[str, str]]:
-    """Get list of available devices with display names.
+    """Get list of available compute devices with display names.
     
-    Returns list of (display_name, device_id) tuples.
-    GPU is listed first if available.
+    Returns:
+        List of (display_name, device_id) tuples.
+        GPU is listed first if available.
     """
-    devices = []
+    devices: list[tuple[str, str]] = []
     
     gpu_name = get_gpu_name()
     if gpu_name:
@@ -97,18 +117,39 @@ def get_available_devices() -> list[tuple[str, str]]:
 def get_input_devices() -> list[tuple[str, int | None]]:
     """Get list of available audio input devices.
     
-    Returns list of (display_name, device_index) tuples.
-    First entry is "Default" with None as index.
+    Returns:
+        List of (display_name, device_index) tuples.
+        First entry is "Default" with None as index.
     """
-    devices = [("Default", None)]
+    devices: list[tuple[str, int | None]] = [("Default", None)]
     
     try:
         import sounddevice as sd
         for i, dev in enumerate(sd.query_devices()):
             if dev["max_input_channels"] > 0:
                 devices.append((dev["name"], i))
+    except ImportError:
+        logger.warning("sounddevice not installed, cannot list input devices")
     except Exception as e:
         logger.warning(f"Could not query input devices: {e}")
     
     return devices
 
+
+def refresh_input_devices() -> list[tuple[str, int | None]]:
+    """Refresh and get list of available audio input devices.
+    
+    This forces a rescan of audio devices, useful after device changes.
+    
+    Returns:
+        List of (display_name, device_index) tuples.
+    """
+    try:
+        import sounddevice as sd
+        # Force refresh of device list
+        sd._terminate()
+        sd._initialize()
+    except Exception as e:
+        logger.warning(f"Could not refresh audio devices: {e}")
+    
+    return get_input_devices()
