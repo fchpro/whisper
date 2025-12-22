@@ -93,3 +93,22 @@ def get_available_devices() -> list[tuple[str, str]]:
     
     return devices
 
+
+def get_input_devices() -> list[tuple[str, int | None]]:
+    """Get list of available audio input devices.
+    
+    Returns list of (display_name, device_index) tuples.
+    First entry is "Default" with None as index.
+    """
+    devices = [("Default", None)]
+    
+    try:
+        import sounddevice as sd
+        for i, dev in enumerate(sd.query_devices()):
+            if dev["max_input_channels"] > 0:
+                devices.append((dev["name"], i))
+    except Exception as e:
+        logger.warning(f"Could not query input devices: {e}")
+    
+    return devices
+

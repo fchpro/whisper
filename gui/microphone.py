@@ -24,6 +24,7 @@ class LiveTranscriptionThread(QThread):
         language: str | None,
         task: str,
         device: str,
+        input_device: int | None,
         preloaded_model=None,
         parent=None,
     ):
@@ -32,6 +33,7 @@ class LiveTranscriptionThread(QThread):
         self.language = language
         self.task = task
         self.device = device
+        self.input_device = input_device
         self.preloaded_model = preloaded_model
         self._should_stop = False
         self._model = None
@@ -83,6 +85,7 @@ class LiveTranscriptionThread(QThread):
                     samplerate=SAMPLE_RATE,
                     channels=1,
                     dtype=np.float32,
+                    device=self.input_device,
                 )
                 sd.wait()
 

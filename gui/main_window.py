@@ -9,6 +9,7 @@ from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QGroupBox,
@@ -32,7 +33,7 @@ import whisper
 from .hotkeys import GlobalHotkeyManager
 from .sounds import play_start_recording, play_stop_recording, play_transcription_complete
 from .microphone import LiveTranscriptionThread
-from .utils import get_available_devices
+from .utils import get_available_devices, get_input_devices
 from .worker import TranscriptionThread
 
 # Model info with approximate sizes
@@ -278,6 +279,15 @@ class MainWindow(QMainWindow):
         device_row.addWidget(self.device_combo)
         settings_layout.addLayout(device_row)
 
+        # Output options row
+        options_row = QHBoxLayout()
+        self.lowercase_checkbox = QCheckBox("Lowercase output")
+        options_row.addWidget(self.lowercase_checkbox)
+        self.no_period_checkbox = QCheckBox("Remove trailing period")
+        options_row.addWidget(self.no_period_checkbox)
+        options_row.addStretch()
+        settings_layout.addLayout(options_row)
+
         # Connect model/device changes to preload
         self.model_combo.currentIndexChanged.connect(self._preload_current_model)
         self.device_combo.currentIndexChanged.connect(self._preload_current_model)
@@ -325,6 +335,16 @@ class MainWindow(QMainWindow):
         mic_panel = QWidget()
         mic_panel_layout = QVBoxLayout(mic_panel)
         mic_panel_layout.setContentsMargins(0, 8, 0, 0)
+
+        # Input device selection
+        input_device_row = QHBoxLayout()
+        input_device_row.addWidget(QLabel("Input Device:"))
+        self.input_device_combo = QComboBox()
+        for name, device_id in get_input_devices():
+            self.input_device_combo.addItem(name, device_id)
+        self.input_device_combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        input_device_row.addWidget(self.input_device_combo)
+        mic_panel_layout.addLayout(input_device_row)
 
         # Audio level indicator
         level_row = QHBoxLayout()
@@ -502,9 +522,10 @@ class MainWindow(QMainWindow):
         language = self.language_combo.currentData()
         task = self.task_combo.currentData()
         device = self.device_combo.currentData()
+        input_device = self.input_device_combo.currentData()
         cached_model = self.get_cached_model()
 
-        logger.info(f"Starting live recording: model={model_name}, device={device}")
+        logger.info(f"Starting live recording: model={model_name}, device={device}, input={input_device}")
 
         # Disable button while preparing
         if cached_model:
@@ -517,7 +538,7 @@ class MainWindow(QMainWindow):
         self.progress_bar.setMaximum(0)  # Indeterminate
 
         self.live_thread = LiveTranscriptionThread(
-            model_name, language, task, device, cached_model, parent=self
+            model_name, language, task, device, input_device, cached_model, parent=self
         )
         self.live_thread.progress.connect(self._on_progress)
         self.live_thread.progress.connect(self._on_recording_ready)
@@ -578,6 +599,9 @@ class MainWindow(QMainWindow):
         text = result.get("text", "").strip()
         language = result.get("language", "unknown")
 
+        # Apply text transformations
+        text = self._apply_text_options(text)
+
         self.output_text.setPlainText(text)
         self.status_label.setText(f"Done! Detected language: {language} (copied to clipboard)")
         self.progress_bar.setFormat(f"Complete - Language: {language}")
@@ -588,6 +612,14 @@ class MainWindow(QMainWindow):
         if text:
             QApplication.clipboard().setText(text)
             logger.info("Transcription auto-copied to clipboard")
+
+    def _apply_text_options(self, text: str) -> str:
+        """Apply output options to the transcribed text."""
+        if self.lowercase_checkbox.isChecked():
+            text = text.lower()
+        if self.no_period_checkbox.isChecked() and text.endswith("."):
+            text = text[:-1]
+        return text
 
     def _on_error(self, error_msg: str):
         """Handle transcription error."""
