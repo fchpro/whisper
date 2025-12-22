@@ -24,6 +24,7 @@ class LiveTranscriptionThread(QThread):
         language: str | None,
         task: str,
         device: str,
+        preloaded_model=None,
         parent=None,
     ):
         super().__init__(parent)
@@ -31,6 +32,7 @@ class LiveTranscriptionThread(QThread):
         self.language = language
         self.task = task
         self.device = device
+        self.preloaded_model = preloaded_model
         self._should_stop = False
         self._model = None
 
@@ -44,17 +46,21 @@ class LiveTranscriptionThread(QThread):
 
         self.started_signal.emit()
 
-        # Load model first
+        # Use preloaded model or load one
         try:
-            self.progress.emit(f"Loading model '{self.model_name}'...")
-            import whisper
-
-            local_path = get_local_model_path(self.model_name)
-            if local_path:
-                self.progress.emit(f"Loading local model '{self.model_name}'...")
-                self._model = whisper.load_model(local_path, device=self.device)
+            if self.preloaded_model is not None:
+                self.progress.emit(f"Using preloaded model '{self.model_name}'...")
+                self._model = self.preloaded_model
             else:
-                self._model = whisper.load_model(self.model_name, device=self.device)
+                self.progress.emit(f"Loading model '{self.model_name}'...")
+                import whisper
+
+                local_path = get_local_model_path(self.model_name)
+                if local_path:
+                    self.progress.emit(f"Loading local model '{self.model_name}'...")
+                    self._model = whisper.load_model(local_path, device=self.device)
+                else:
+                    self._model = whisper.load_model(self.model_name, device=self.device)
             self.progress.emit("Model loaded. Recording...")
         except Exception as e:
             self.error.emit(f"Failed to load model: {e}")

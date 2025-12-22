@@ -23,6 +23,7 @@ class TranscriptionWorker(QObject):
         language: str | None,
         task: str,
         device: str,
+        preloaded_model=None,
     ):
         super().__init__()
         self.audio_path = audio_path
@@ -30,6 +31,7 @@ class TranscriptionWorker(QObject):
         self.language = language
         self.task = task
         self.device = device
+        self.preloaded_model = preloaded_model
         self._is_cancelled = False
 
     def cancel(self):
@@ -39,18 +41,23 @@ class TranscriptionWorker(QObject):
         """Perform the transcription."""
         try:
             self.started.emit()
-            self.progress.emit(f"Loading model '{self.model_name}'...")
-            logger.info(f"Loading model: {self.model_name}")
 
             import whisper
 
-            # Try to use local model first
-            local_path = get_local_model_path(self.model_name)
-            if local_path:
-                self.progress.emit(f"Loading local model '{self.model_name}'...")
-                model = whisper.load_model(local_path, device=self.device)
+            # Use preloaded model if available
+            if self.preloaded_model is not None:
+                self.progress.emit(f"Using preloaded model '{self.model_name}'...")
+                logger.info(f"Using preloaded model: {self.model_name}")
+                model = self.preloaded_model
             else:
-                model = whisper.load_model(self.model_name, device=self.device)
+                self.progress.emit(f"Loading model '{self.model_name}'...")
+                logger.info(f"Loading model: {self.model_name}")
+                local_path = get_local_model_path(self.model_name)
+                if local_path:
+                    self.progress.emit(f"Loading local model '{self.model_name}'...")
+                    model = whisper.load_model(local_path, device=self.device)
+                else:
+                    model = whisper.load_model(self.model_name, device=self.device)
 
             if self._is_cancelled:
                 self.error.emit("Cancelled")
@@ -94,11 +101,12 @@ class TranscriptionThread(QThread):
         language: str | None,
         task: str,
         device: str,
+        preloaded_model=None,
         parent=None,
     ):
         super().__init__(parent)
         self.worker = TranscriptionWorker(
-            audio_path, model_name, language, task, device
+            audio_path, model_name, language, task, device, preloaded_model
         )
         self.worker.started.connect(self.started_signal.emit)
         self.worker.progress.connect(self.progress.emit)

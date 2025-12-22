@@ -4,7 +4,7 @@ from pathlib import Path
 
 import torch
 from loguru import logger
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QApplication,
@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 import whisper
 
 from .hotkeys import GlobalHotkeyManager
+from .sounds import play_start_recording, play_stop_recording, play_transcription_complete
 from .microphone import LiveTranscriptionThread
 from .utils import get_available_devices
 from .worker import TranscriptionThread
@@ -148,6 +149,38 @@ LANGUAGES = {
 }
 
 
+class ModelLoaderThread(QThread):
+    """Thread to load a model in the background."""
+
+    progress = Signal(str)
+    finished = Signal(object, str, str)  # model, model_name, device
+    error = Signal(str)
+
+    def __init__(self, model_name: str, device: str, parent=None):
+        super().__init__(parent)
+        self.model_name = model_name
+        self.device = device
+
+    def run(self):
+        try:
+            from .utils import get_local_model_path
+
+            self.progress.emit(f"Loading model '{self.model_name}'...")
+            logger.info(f"Preloading model: {self.model_name} on {self.device}")
+
+            local_path = get_local_model_path(self.model_name)
+            if local_path:
+                model = whisper.load_model(local_path, device=self.device)
+            else:
+                model = whisper.load_model(self.model_name, device=self.device)
+
+            logger.info(f"Model '{self.model_name}' loaded successfully")
+            self.finished.emit(model, self.model_name, self.device)
+        except Exception as e:
+            logger.error(f"Failed to load model: {e}")
+            self.error.emit(str(e))
+
+
 class MainWindow(QMainWindow):
     """Main application window."""
 
@@ -155,8 +188,13 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.transcription_thread = None
         self.live_thread = None
+        self._cached_model = None
+        self._cached_model_name = None
+        self._cached_model_device = None
+        self._model_loader_thread = None
         self._setup_ui()
         self._setup_hotkeys()
+        self._preload_current_model()
         logger.info("Whisper GUI initialized")
 
     def _setup_hotkeys(self):
@@ -211,6 +249,9 @@ class MainWindow(QMainWindow):
         self.language_combo = QComboBox()
         for name, code in LANGUAGES.items():
             self.language_combo.addItem(name, code)
+        self.language_combo.setCurrentIndex(
+            self.language_combo.findData("en")
+        )  # Default to English
         self.language_combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         lang_task_row.addWidget(self.language_combo)
 
@@ -236,6 +277,10 @@ class MainWindow(QMainWindow):
         self.device_combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         device_row.addWidget(self.device_combo)
         settings_layout.addLayout(device_row)
+
+        # Connect model/device changes to preload
+        self.model_combo.currentIndexChanged.connect(self._preload_current_model)
+        self.device_combo.currentIndexChanged.connect(self._preload_current_model)
 
         layout.addWidget(settings_group)
 
@@ -426,9 +471,10 @@ class MainWindow(QMainWindow):
         self.progress_bar.setMaximum(0)  # Indeterminate
         self.output_text.clear()
 
-        # Start worker thread
+        # Start worker thread (use cached model if available)
+        cached_model = self.get_cached_model()
         self.transcription_thread = TranscriptionThread(
-            audio_path, model_name, language, task, device, parent=self
+            audio_path, model_name, language, task, device, cached_model, parent=self
         )
         self.transcription_thread.progress.connect(self._on_progress)
         self.transcription_thread.finished_signal.connect(self._on_finished)
@@ -456,18 +502,22 @@ class MainWindow(QMainWindow):
         language = self.language_combo.currentData()
         task = self.task_combo.currentData()
         device = self.device_combo.currentData()
+        cached_model = self.get_cached_model()
 
         logger.info(f"Starting live recording: model={model_name}, device={device}")
 
-        # Disable button while loading model
-        self.record_btn.setText("Loading model...")
+        # Disable button while preparing
+        if cached_model:
+            self.record_btn.setText("Starting...")
+        else:
+            self.record_btn.setText("Loading model...")
         self.record_btn.setEnabled(False)
-        self.recording_status.setText("Loading model, please wait...")
+        self.recording_status.setText("Preparing..." if cached_model else "Loading model, please wait...")
         self.output_text.clear()
         self.progress_bar.setMaximum(0)  # Indeterminate
 
         self.live_thread = LiveTranscriptionThread(
-            model_name, language, task, device, parent=self
+            model_name, language, task, device, cached_model, parent=self
         )
         self.live_thread.progress.connect(self._on_progress)
         self.live_thread.progress.connect(self._on_recording_ready)
@@ -484,12 +534,14 @@ class MainWindow(QMainWindow):
             self.record_btn.setStyleSheet("background-color: #d32f2f; color: white;")
             self.record_btn.setEnabled(True)
             self.recording_status.setText("Recording... Click Stop when done.")
+            play_start_recording()  # Audio notification
 
     def _stop_recording(self):
         """Stop recording and transcribe."""
         if self.live_thread:
             self.recording_status.setText("Stopping and transcribing...")
             self.record_btn.setEnabled(False)
+            play_stop_recording()  # Audio notification
             self.live_thread.stop_recording()
 
     def _on_audio_level(self, level: float):
@@ -530,6 +582,7 @@ class MainWindow(QMainWindow):
         self.status_label.setText(f"Done! Detected language: {language} (copied to clipboard)")
         self.progress_bar.setFormat(f"Complete - Language: {language}")
         logger.info(f"Transcription complete, language: {language}")
+        play_transcription_complete()  # Audio notification
 
         # Auto-copy to clipboard
         if text:
@@ -578,6 +631,64 @@ class MainWindow(QMainWindow):
             self.status_label.setText(f"Saved to {file_path}")
             logger.info(f"Output saved to: {file_path}")
 
+    def _preload_current_model(self):
+        """Preload the currently selected model in the background."""
+        model_name = self.model_combo.currentData()
+        device = self.device_combo.currentData()
+
+        # Skip if already loaded or loading
+        if self._cached_model_name == model_name and self._cached_model_device == device:
+            return
+
+        # Cancel any ongoing load
+        if self._model_loader_thread and self._model_loader_thread.isRunning():
+            self._model_loader_thread.quit()
+            self._model_loader_thread.wait(1000)
+
+        self._cached_model = None
+        self._cached_model_name = None
+        self._cached_model_device = None
+
+        self.status_label.setText(f"Loading model '{model_name}'...")
+        self.progress_bar.setMaximum(0)  # Indeterminate
+
+        self._model_loader_thread = ModelLoaderThread(model_name, device, parent=self)
+        self._model_loader_thread.progress.connect(self._on_model_load_progress)
+        self._model_loader_thread.finished.connect(self._on_model_loaded)
+        self._model_loader_thread.error.connect(self._on_model_load_error)
+        self._model_loader_thread.start()
+
+    def _on_model_load_progress(self, message: str):
+        """Handle model loading progress."""
+        self.status_label.setText(message)
+
+    def _on_model_loaded(self, model, model_name: str, device: str):
+        """Handle model loaded successfully."""
+        self._cached_model = model
+        self._cached_model_name = model_name
+        self._cached_model_device = device
+        self.status_label.setText(f"Model '{model_name}' ready")
+        self.progress_bar.setMaximum(100)
+        self.progress_bar.setValue(100)
+        self.progress_bar.setFormat(f"Model '{model_name}' loaded")
+        logger.info(f"Model '{model_name}' cached and ready")
+
+    def _on_model_load_error(self, error_msg: str):
+        """Handle model loading error."""
+        self.status_label.setText(f"Failed to load model: {error_msg}")
+        self.progress_bar.setMaximum(100)
+        self.progress_bar.setValue(0)
+        self.progress_bar.setFormat("Model load failed")
+        logger.error(f"Model preload failed: {error_msg}")
+
+    def get_cached_model(self):
+        """Get the cached model if it matches current settings."""
+        model_name = self.model_combo.currentData()
+        device = self.device_combo.currentData()
+        if self._cached_model_name == model_name and self._cached_model_device == device:
+            return self._cached_model
+        return None
+
     def closeEvent(self, event):
         """Handle window close."""
         # Check file transcription
@@ -616,4 +727,10 @@ class MainWindow(QMainWindow):
 
         # Stop hotkey manager
         self.hotkey_manager.stop()
+
+        # Stop model loader if running
+        if self._model_loader_thread and self._model_loader_thread.isRunning():
+            self._model_loader_thread.quit()
+            self._model_loader_thread.wait(1000)
+
         event.accept()
