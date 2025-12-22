@@ -22,9 +22,11 @@ classifiers = [
 ]
 dynamic = [ "version" ]
 dependencies = [
+  "loguru>=0.7.3",
   "more-itertools",
   "numba",
   "numpy",
+  "pyside6>=6.6.3.1",
   "tiktoken",
   "torch",
   "tqdm",
@@ -33,9 +35,10 @@ dependencies = [
 optional-dependencies.dev = [ "black", "flake8", "isort", "pytest", "scipy" ]
 urls = { Homepage = "https://github.com/openai/whisper" }
 scripts.whisper = "whisper.transcribe:cli"
+scripts.whisper-gui = "gui.app:run"
 
 [tool.setuptools]
-py-modules = [ "whisper" ]
+py-modules = [ "whisper", "gui" ]
 include-package-data = true
 
 [tool.setuptools.dynamic]
