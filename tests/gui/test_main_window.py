@@ -92,3 +92,20 @@ def test_main_window_apply_text_options_both(main_window):
     
     result = main_window._apply_text_options("Hello World.")
     assert result == "hello world"
+
+
+def test_main_window_detects_cpu_and_gpu(main_window):
+    """Integration: ensure device combo lists CPU and GPU when available."""
+    import torch
+
+    device_ids = [
+        main_window.device_combo.itemData(i)
+        for i in range(main_window.device_combo.count())
+    ]
+
+    assert "cpu" in device_ids
+
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA not available on this machine")
+
+    assert "cuda" in device_ids
