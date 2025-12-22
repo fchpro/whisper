@@ -92,3 +92,4 @@ def get_available_devices() -> list[tuple[str, str]]:
     devices.append((f"CPU: {cpu_name}", "cpu"))
     
     return devices
+

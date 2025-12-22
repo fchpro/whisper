@@ -132,3 +132,4 @@ class LiveTranscriptionThread(QThread):
     def cancel(self):
         """Cancel without transcription."""
         self._should_stop = True
+

@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 
 import whisper
 
+from .hotkeys import GlobalHotkeyManager
 from .microphone import LiveTranscriptionThread
 from .utils import get_available_devices
 from .worker import TranscriptionThread
@@ -155,7 +156,23 @@ class MainWindow(QMainWindow):
         self.transcription_thread = None
         self.live_thread = None
         self._setup_ui()
+        self._setup_hotkeys()
         logger.info("Whisper GUI initialized")
+
+    def _setup_hotkeys(self):
+        """Set up global hotkeys."""
+        self.hotkey_manager = GlobalHotkeyManager(self)
+        self.hotkey_manager.toggle_recording.connect(self._on_hotkey_toggle_recording)
+        self.hotkey_manager.start()
+
+    def _on_hotkey_toggle_recording(self):
+        """Handle global hotkey to toggle recording."""
+        # Switch to microphone mode if not already
+        if not self.mic_radio.isChecked():
+            self.mic_radio.setChecked(True)
+        
+        # Toggle recording
+        self._toggle_recording()
 
     def _setup_ui(self):
         """Set up the user interface."""
@@ -510,9 +527,14 @@ class MainWindow(QMainWindow):
         language = result.get("language", "unknown")
 
         self.output_text.setPlainText(text)
-        self.status_label.setText(f"Done! Detected language: {language}")
+        self.status_label.setText(f"Done! Detected language: {language} (copied to clipboard)")
         self.progress_bar.setFormat(f"Complete - Language: {language}")
         logger.info(f"Transcription complete, language: {language}")
+
+        # Auto-copy to clipboard
+        if text:
+            QApplication.clipboard().setText(text)
+            logger.info("Transcription auto-copied to clipboard")
 
     def _on_error(self, error_msg: str):
         """Handle transcription error."""
@@ -592,4 +614,6 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
 
+        # Stop hotkey manager
+        self.hotkey_manager.stop()
         event.accept()
