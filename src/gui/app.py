@@ -41,7 +41,7 @@ def run() -> None:
     # Load and apply theme
     settings = get_settings()
     theme_name = settings.get_theme()
-    palette = PALETTES.get(theme_name, PALETTES["punch"])
+    palette = PALETTES.get(theme_name, PALETTES["punch_light"])
     theme = Theme(palette=palette)
     set_theme(theme)
     theme.apply_to_app(app)

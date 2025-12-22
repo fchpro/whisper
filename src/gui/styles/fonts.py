@@ -79,8 +79,7 @@ class FontConfig:
     @classmethod
     def get_available_fonts(cls) -> list[str]:
         """Get list of available system fonts."""
-        db = QFontDatabase()
-        return sorted(db.families())
+        return sorted(QFontDatabase.families())
     
     @classmethod
     def get_first_available(cls, font_list: list[str]) -> str:
@@ -92,8 +91,7 @@ class FontConfig:
         Returns:
             First available font name, or last in list as fallback
         """
-        db = QFontDatabase()
-        available = set(db.families())
+        available = set(QFontDatabase.families())
         
         for font in font_list:
             if font in available:

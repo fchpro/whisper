@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+import sys
+from unittest.mock import MagicMock
 
 import pytest
 
 pytest.importorskip("PySide6")
 
 from PySide6.QtWidgets import QApplication
+
+# Mock whisper module before importing workers
+mock_whisper = MagicMock()
+mock_whisper.available_models.return_value = ["tiny", "base", "turbo"]
+mock_whisper.load_model.return_value = MagicMock()
+sys.modules["whisper"] = mock_whisper
+
+from src.gui.workers import TranscriptionThread, LiveTranscriptionThread, ModelLoaderThread
 
 
 @pytest.fixture(scope="module")
@@ -22,7 +31,6 @@ def qapp():
 
 def test_transcription_thread_initialization(qapp):
     """Test TranscriptionThread can be created with correct parameters."""
-    from src.gui.workers import TranscriptionThread
     
     thread = TranscriptionThread(
         audio_path="/path/to/audio.wav",
@@ -42,8 +50,6 @@ def test_transcription_thread_initialization(qapp):
 
 def test_transcription_thread_cancel(qapp):
     """Test TranscriptionThread cancel flag works."""
-    from src.gui.workers import TranscriptionThread
-    
     thread = TranscriptionThread(
         audio_path="/path/to/audio.wav",
         model_name="tiny",
@@ -59,8 +65,6 @@ def test_transcription_thread_cancel(qapp):
 
 def test_transcription_thread_signals(qapp):
     """Test TranscriptionThread emits correct signals."""
-    from src.gui.workers import TranscriptionThread
-    
     thread = TranscriptionThread(
         audio_path="/path/to/audio.wav",
         model_name="tiny",
@@ -78,8 +82,6 @@ def test_transcription_thread_signals(qapp):
 
 def test_live_transcription_thread_initialization(qapp):
     """Test LiveTranscriptionThread can be created."""
-    from src.gui.workers import LiveTranscriptionThread
-    
     thread = LiveTranscriptionThread(
         model_name="tiny",
         language="en",
@@ -97,8 +99,6 @@ def test_live_transcription_thread_initialization(qapp):
 
 def test_live_transcription_thread_stop_flag(qapp):
     """Test LiveTranscriptionThread stop mechanism is thread-safe."""
-    from src.gui.workers import LiveTranscriptionThread
-    
     thread = LiveTranscriptionThread(
         model_name="tiny",
         language="en",
@@ -114,8 +114,6 @@ def test_live_transcription_thread_stop_flag(qapp):
 
 def test_live_transcription_signals(qapp):
     """Test LiveTranscriptionThread has all required signals."""
-    from src.gui.workers import LiveTranscriptionThread
-    
     thread = LiveTranscriptionThread(
         model_name="tiny",
         language="en",
@@ -134,8 +132,6 @@ def test_live_transcription_signals(qapp):
 
 def test_model_loader_thread_initialization(qapp):
     """Test ModelLoaderThread can be initialized."""
-    from src.gui.workers import ModelLoaderThread
-    
     thread = ModelLoaderThread(
         model_name="tiny",
         device="cpu",
@@ -147,8 +143,6 @@ def test_model_loader_thread_initialization(qapp):
 
 def test_model_loader_thread_signals(qapp):
     """Test ModelLoaderThread has required signals."""
-    from src.gui.workers import ModelLoaderThread
-    
     thread = ModelLoaderThread(
         model_name="tiny",
         device="cpu",
@@ -161,58 +155,54 @@ def test_model_loader_thread_signals(qapp):
 
 def test_transcription_with_mock_whisper(qapp):
     """Test transcription flow with mocked whisper module."""
-    from src.gui.workers import TranscriptionThread
-    
     mock_result = {
         "text": "Hello world",
         "language": "en",
     }
     
-    with patch("src.gui.workers.transcription.whisper") as mock_whisper:
-        mock_whisper.transcribe.return_value = mock_result
-        mock_whisper.load_model.return_value = MagicMock()
-        
-        results = []
-        errors = []
-        
-        thread = TranscriptionThread(
-            audio_path="test.wav",
-            model_name="tiny",
-            language="en",
-            task="transcribe",
-            device="cpu",
-        )
-        
-        thread.finished_signal.connect(lambda r: results.append(r))
-        thread.error.connect(lambda e: errors.append(e))
-        
-        thread.run()
-        
-        assert len(results) == 1
-        assert results[0]["text"] == "Hello world"
-        assert len(errors) == 0
+    # Configure the global mock_whisper
+    mock_whisper.transcribe.return_value = mock_result
+    mock_whisper.load_model.return_value = MagicMock()
+    
+    results = []
+    errors = []
+    
+    thread = TranscriptionThread(
+        audio_path="test.wav",
+        model_name="tiny",
+        language="en",
+        task="transcribe",
+        device="cpu",
+    )
+    
+    thread.finished_signal.connect(lambda r: results.append(r))
+    thread.error.connect(lambda e: errors.append(e))
+    
+    thread.run()
+    
+    assert len(results) == 1
+    assert results[0]["text"] == "Hello world"
+    assert len(errors) == 0
 
 
 def test_transcription_cancel_before_transcribe(qapp):
     """Test cancellation is respected before transcription starts."""
-    from src.gui.workers import TranscriptionThread
+    # Configure the global mock_whisper
+    mock_whisper.load_model.return_value = MagicMock()
     
-    with patch("src.gui.workers.transcription.whisper") as mock_whisper:
-        mock_whisper.load_model.return_value = MagicMock()
-        
-        errors = []
-        
-        thread = TranscriptionThread(
-            audio_path="test.wav",
-            model_name="tiny",
-            language="en",
-            task="transcribe",
-            device="cpu",
-        )
-        
-        thread.error.connect(lambda e: errors.append(e))
-        
-        thread.cancel()
-        thread.run()
-        
-        assert "Cancelled" in errors
+    errors = []
+    
+    thread = TranscriptionThread(
+        audio_path="test.wav",
+        model_name="tiny",
+        language="en",
+        task="transcribe",
+        device="cpu",
+    )
+    
+    thread.error.connect(lambda e: errors.append(e))
+    
+    thread.cancel()
+    thread.run()
+    
+    assert "Cancelled" in errors

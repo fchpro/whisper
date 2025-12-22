@@ -28,6 +28,7 @@ dependencies = [
   "pyside6>=6.6.3.1",
   "sounddevice>=0.5.3",
   "tiktoken",
+  "torch",
   "tqdm",
   "triton>=2; (platform_machine=='x86_64' and sys_platform=='linux') or sys_platform=='linux2'",
 ]
@@ -35,13 +36,15 @@ optional-dependencies.dev = [ "black", "flake8", "isort", "pytest", "scipy" ]
 urls = { Homepage = "https://github.com/openai/whisper" }
 scripts.whisper = "whisper.transcribe:cli"
 scripts.whisper-gui = "src.gui.app:run"
+scripts.main = "src.gui.app:run"
+scripts.tests = "scripts.tests:main"
 
 [tool.setuptools]
 include-package-data = true
 
 [tool.setuptools.packages.find]
 where = [ "." ]
-include = [ "whisper*", "src*" ]
+include = [ "whisper*", "src*", "scripts*" ]
 exclude = [ "tests*" ]
 namespaces = false
 

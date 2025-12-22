@@ -37,7 +37,7 @@ def test_settings_default_values(settings):
     assert settings.get_lowercase() is False
     assert settings.get_no_period() is False
     assert settings.get_minimize_to_tray() is True
-    assert settings.get_theme() == "punch"
+    assert settings.get_theme() == "punch_light"
 
 
 def test_settings_save_and_load(settings):

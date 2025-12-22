@@ -39,7 +39,7 @@ class Settings:
         KEY_HOTKEY: "ctrl+alt+a",
         KEY_MINIMIZE_TO_TRAY: True,
         KEY_START_MINIMIZED: False,
-        KEY_THEME: "punch",
+        KEY_THEME: "punch_light",
         KEY_FONT_FAMILY: None,  # Use system default
         KEY_FONT_SIZE: 10,
     }

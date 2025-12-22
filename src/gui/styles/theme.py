@@ -8,14 +8,80 @@ from typing import Any
 from loguru import logger
 
 from .fonts import FontConfig
-from .palettes import ColorPalette, PUNCH_PALETTE, DARK_PALETTE, LIGHT_PALETTE
+from .palettes import (
+    ColorPalette,
+    # Original
+    PUNCH_LIGHT,
+    PUNCH_DARK,
+    LIGHT_PALETTE,
+    DARK_PALETTE,
+    # Ember
+    EMBER_LIGHT,
+    EMBER_DARK,
+    # Rose
+    ROSE_PALETTE,
+    # Royal
+    ROYAL_DARK,
+    # Sunset
+    SUNSET_PALETTE,
+    # Olive
+    OLIVE_LIGHT,
+    OLIVE_DARK,
+    # Crimson
+    CRIMSON_LIGHT,
+    CRIMSON_DARK,
+    # Popular themes
+    NORD_PALETTE,
+    DRACULA_PALETTE,
+    MONOKAI_PALETTE,
+    SOLARIZED_DARK,
+    SOLARIZED_LIGHT,
+    ONE_DARK,
+    CATPPUCCIN_MOCHA,
+    CATPPUCCIN_LATTE,
+    GRUVBOX_DARK,
+    TOKYO_NIGHT,
+    # Bonus
+    GITHUB_DARK,
+    OCEAN_BREEZE,
+    FOREST_PALETTE,
+    MIDNIGHT_PURPLE,
+    LAVENDER_PALETTE,
+)
 
 
-# Available palettes
+# Available palettes - organized by category
 PALETTES: dict[str, ColorPalette] = {
-    "punch": PUNCH_PALETTE,
-    "dark": DARK_PALETTE,
+    # Light themes
+    "punch_light": PUNCH_LIGHT,
     "light": LIGHT_PALETTE,
+    "ember_light": EMBER_LIGHT,
+    "rose": ROSE_PALETTE,
+    "sunset": SUNSET_PALETTE,
+    "olive_light": OLIVE_LIGHT,
+    "crimson_light": CRIMSON_LIGHT,
+    "solarized_light": SOLARIZED_LIGHT,
+    "catppuccin_latte": CATPPUCCIN_LATTE,
+    "ocean_breeze": OCEAN_BREEZE,
+    "forest": FOREST_PALETTE,
+    "lavender": LAVENDER_PALETTE,
+    # Dark themes
+    "punch_dark": PUNCH_DARK,
+    "dark": DARK_PALETTE,
+    "ember_dark": EMBER_DARK,
+    "royal_dark": ROYAL_DARK,
+    "olive_dark": OLIVE_DARK,
+    "crimson_dark": CRIMSON_DARK,
+    "nord": NORD_PALETTE,
+    "dracula": DRACULA_PALETTE,
+    "monokai": MONOKAI_PALETTE,
+    "solarized_dark": SOLARIZED_DARK,
+    "one_dark": ONE_DARK,
+    "catppuccin_mocha": CATPPUCCIN_MOCHA,
+    "gruvbox_dark": GRUVBOX_DARK,
+    "tokyo_night": TOKYO_NIGHT,
+    "github_dark": GITHUB_DARK,
+    "midnight_purple": MIDNIGHT_PURPLE,
 }
 
 
@@ -23,7 +89,7 @@ PALETTES: dict[str, ColorPalette] = {
 class Theme:
     """Complete theme configuration with colors and fonts."""
     
-    palette: ColorPalette = field(default_factory=lambda: PUNCH_PALETTE)
+    palette: ColorPalette = field(default_factory=lambda: PUNCH_LIGHT)
     fonts: FontConfig = field(default_factory=FontConfig.create_default)
     
     # UI sizing

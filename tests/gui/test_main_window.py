@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -23,11 +24,18 @@ def qapp():
 @pytest.fixture
 def main_window(qapp):
     """Create MainWindow for testing."""
-    with patch("src.gui.widgets.main_window.whisper") as mock_whisper:
-        mock_whisper.available_models.return_value = ["tiny", "base", "turbo"]
-        mock_whisper.load_model.return_value = MagicMock()
+    # Mock whisper module before importing main_window
+    mock_whisper = MagicMock()
+    mock_whisper.available_models.return_value = ["tiny", "base", "turbo"]
+    mock_whisper.load_model.return_value = MagicMock()
+    
+    with patch.dict(sys.modules, {"whisper": mock_whisper}):
+        # Clear cached imports to force re-import with mock
+        modules_to_clear = [k for k in sys.modules if k.startswith("src.gui.widgets")]
+        for mod in modules_to_clear:
+            sys.modules.pop(mod, None)
         
-        with patch("src.gui.widgets.main_window.GlobalHotkeyManager"):
+        with patch("src.gui.services.hotkeys.GlobalHotkeyManager"):
             from src.gui.widgets.main_window import MainWindow
             window = MainWindow()
             yield window

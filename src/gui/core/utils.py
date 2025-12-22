@@ -5,7 +5,6 @@ from __future__ import annotations
 import platform
 from pathlib import Path
 
-import torch
 from loguru import logger
 
 
@@ -88,8 +87,11 @@ def get_gpu_name() -> str | None:
         GPU name string, or None if no GPU available.
     """
     try:
+        import torch
         if torch.cuda.is_available():
             return torch.cuda.get_device_name(0)
+    except ImportError:
+        pass
     except Exception as e:
         logger.warning(f"Could not get GPU name: {e}")
     return None
