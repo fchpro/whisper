@@ -7,6 +7,8 @@ from loguru import logger
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
+    QApplication,
+    QButtonGroup,
     QComboBox,
     QFileDialog,
     QGroupBox,
@@ -17,7 +19,9 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QRadioButton,
     QSizePolicy,
+    QStackedWidget,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -25,6 +29,8 @@ from PySide6.QtWidgets import (
 
 import whisper
 
+from .microphone import LiveTranscriptionThread
+from .utils import get_available_devices
 from .worker import TranscriptionThread
 
 # Model info with approximate sizes
@@ -147,13 +153,14 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.transcription_thread = None
+        self.live_thread = None
         self._setup_ui()
         logger.info("Whisper GUI initialized")
 
     def _setup_ui(self):
         """Set up the user interface."""
         self.setWindowTitle("Whisper - Speech to Text")
-        self.setMinimumSize(800, 600)
+        self.setMinimumSize(800, 650)
 
         # Central widget
         central = QWidget()
@@ -201,36 +208,98 @@ class MainWindow(QMainWindow):
 
         settings_layout.addLayout(lang_task_row)
 
-        # Device row
+        # Device row - now with actual CPU/GPU names
         device_row = QHBoxLayout()
         device_row.addWidget(QLabel("Device:"))
         self.device_combo = QComboBox()
-        if torch.cuda.is_available():
-            self.device_combo.addItem("GPU (CUDA)", "cuda")
-        self.device_combo.addItem("CPU", "cpu")
+        devices = get_available_devices()
+        for display_name, device_id in devices:
+            self.device_combo.addItem(display_name, device_id)
+        # GPU is already first if available, so index 0 is the default
         self.device_combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         device_row.addWidget(self.device_combo)
-        device_row.addStretch()
         settings_layout.addLayout(device_row)
 
         layout.addWidget(settings_group)
 
-        # File selection group
-        file_group = QGroupBox("Audio File")
-        file_layout = QHBoxLayout(file_group)
+        # Audio Source group
+        source_group = QGroupBox("Audio Source")
+        source_layout = QVBoxLayout(source_group)
+
+        # Radio buttons for source selection
+        source_radio_row = QHBoxLayout()
+        self.source_button_group = QButtonGroup(self)
+        
+        self.file_radio = QRadioButton("Audio File")
+        self.file_radio.setChecked(True)
+        self.source_button_group.addButton(self.file_radio, 0)
+        source_radio_row.addWidget(self.file_radio)
+
+        self.mic_radio = QRadioButton("Microphone")
+        self.source_button_group.addButton(self.mic_radio, 1)
+        source_radio_row.addWidget(self.mic_radio)
+
+        source_radio_row.addStretch()
+        source_layout.addLayout(source_radio_row)
+
+        # Stacked widget for file/microphone panels
+        self.source_stack = QStackedWidget()
+
+        # File panel
+        file_panel = QWidget()
+        file_panel_layout = QHBoxLayout(file_panel)
+        file_panel_layout.setContentsMargins(0, 8, 0, 0)
         self.file_path_edit = QLineEdit()
         self.file_path_edit.setPlaceholderText("Select an audio file...")
         self.file_path_edit.setReadOnly(True)
-        file_layout.addWidget(self.file_path_edit)
+        file_panel_layout.addWidget(self.file_path_edit)
 
         browse_btn = QPushButton("Browse...")
         browse_btn.clicked.connect(self._browse_file)
-        file_layout.addWidget(browse_btn)
+        file_panel_layout.addWidget(browse_btn)
+        self.source_stack.addWidget(file_panel)
 
-        layout.addWidget(file_group)
+        # Microphone panel
+        mic_panel = QWidget()
+        mic_panel_layout = QVBoxLayout(mic_panel)
+        mic_panel_layout.setContentsMargins(0, 8, 0, 0)
 
-        # Action buttons
-        btn_row = QHBoxLayout()
+        # Audio level indicator
+        level_row = QHBoxLayout()
+        level_row.addWidget(QLabel("Level:"))
+        self.level_bar = QProgressBar()
+        self.level_bar.setMaximum(100)
+        self.level_bar.setValue(0)
+        self.level_bar.setTextVisible(False)
+        self.level_bar.setMaximumHeight(20)
+        level_row.addWidget(self.level_bar)
+        mic_panel_layout.addLayout(level_row)
+
+        # Recording controls
+        mic_btn_row = QHBoxLayout()
+        self.record_btn = QPushButton("🎤 Start Recording")
+        self.record_btn.setMinimumHeight(36)
+        self.record_btn.clicked.connect(self._toggle_recording)
+        mic_btn_row.addWidget(self.record_btn)
+
+        self.recording_status = QLabel("Ready to record")
+        self.recording_status.setAlignment(Qt.AlignCenter)
+        mic_btn_row.addWidget(self.recording_status)
+        mic_btn_row.addStretch()
+        mic_panel_layout.addLayout(mic_btn_row)
+
+        self.source_stack.addWidget(mic_panel)
+
+        source_layout.addWidget(self.source_stack)
+        layout.addWidget(source_group)
+
+        # Connect radio buttons to stack
+        self.file_radio.toggled.connect(self._on_source_changed)
+
+        # Action buttons (for file mode)
+        self.file_action_widget = QWidget()
+        btn_row = QHBoxLayout(self.file_action_widget)
+        btn_row.setContentsMargins(0, 0, 0, 0)
         btn_row.addStretch()
 
         self.transcribe_btn = QPushButton("Transcribe")
@@ -251,14 +320,13 @@ class MainWindow(QMainWindow):
         btn_row.addWidget(self.cancel_btn)
 
         btn_row.addStretch()
-        layout.addLayout(btn_row)
+        layout.addWidget(self.file_action_widget)
 
         # Progress
         self.progress_bar = QProgressBar()
         self.progress_bar.setTextVisible(True)
         self.progress_bar.setFormat("Ready")
         self.progress_bar.setValue(0)
-        self.progress_bar.setMaximum(0)  # Indeterminate mode
         self.progress_bar.setMaximum(100)
         layout.addWidget(self.progress_bar)
 
@@ -294,6 +362,15 @@ class MainWindow(QMainWindow):
 
         layout.addWidget(output_group, stretch=1)
 
+    def _on_source_changed(self, checked: bool):
+        """Handle audio source radio button change."""
+        if self.file_radio.isChecked():
+            self.source_stack.setCurrentIndex(0)
+            self.file_action_widget.setVisible(True)
+        else:
+            self.source_stack.setCurrentIndex(1)
+            self.file_action_widget.setVisible(False)
+
     def _browse_file(self):
         """Open file dialog to select audio file."""
         file_path, _ = QFileDialog.getOpenFileName(
@@ -307,7 +384,7 @@ class MainWindow(QMainWindow):
             logger.info(f"Selected file: {file_path}")
 
     def _start_transcription(self):
-        """Start the transcription process."""
+        """Start the transcription process for file."""
         audio_path = self.file_path_edit.text()
         if not audio_path:
             QMessageBox.warning(self, "No File", "Please select an audio file first.")
@@ -349,6 +426,79 @@ class MainWindow(QMainWindow):
             self.status_label.setText("Cancelling...")
             logger.info("Transcription cancelled by user")
 
+    def _toggle_recording(self):
+        """Toggle microphone recording on/off."""
+        if self.live_thread and self.live_thread.isRunning():
+            self._stop_recording()
+        else:
+            self._start_recording()
+
+    def _start_recording(self):
+        """Start microphone recording."""
+        model_name = self.model_combo.currentData()
+        language = self.language_combo.currentData()
+        task = self.task_combo.currentData()
+        device = self.device_combo.currentData()
+
+        logger.info(f"Starting live recording: model={model_name}, device={device}")
+
+        # Disable button while loading model
+        self.record_btn.setText("Loading model...")
+        self.record_btn.setEnabled(False)
+        self.recording_status.setText("Loading model, please wait...")
+        self.output_text.clear()
+        self.progress_bar.setMaximum(0)  # Indeterminate
+
+        self.live_thread = LiveTranscriptionThread(
+            model_name, language, task, device, parent=self
+        )
+        self.live_thread.progress.connect(self._on_progress)
+        self.live_thread.progress.connect(self._on_recording_ready)
+        self.live_thread.level.connect(self._on_audio_level)
+        self.live_thread.final_transcription.connect(self._on_finished)
+        self.live_thread.error.connect(self._on_live_error)
+        self.live_thread.finished.connect(self._on_live_done)
+        self.live_thread.start()
+
+    def _on_recording_ready(self, message: str):
+        """Enable stop button once recording starts."""
+        if "Recording" in message:
+            self.record_btn.setText("⏹ Stop Recording")
+            self.record_btn.setStyleSheet("background-color: #d32f2f; color: white;")
+            self.record_btn.setEnabled(True)
+            self.recording_status.setText("Recording... Click Stop when done.")
+
+    def _stop_recording(self):
+        """Stop recording and transcribe."""
+        if self.live_thread:
+            self.recording_status.setText("Stopping and transcribing...")
+            self.record_btn.setEnabled(False)
+            self.live_thread.stop_recording()
+
+    def _on_audio_level(self, level: float):
+        """Update audio level meter."""
+        # Scale level (0-1) to percentage, with some amplification
+        scaled = min(100, int(level * 500))
+        self.level_bar.setValue(scaled)
+
+    def _on_live_error(self, error_msg: str):
+        """Handle live transcription error."""
+        self.status_label.setText(f"Error: {error_msg}")
+        self.recording_status.setText(f"Error: {error_msg}")
+        QMessageBox.critical(self, "Error", f"Recording failed:\n{error_msg}")
+        logger.error(f"Live transcription error: {error_msg}")
+
+    def _on_live_done(self):
+        """Handle live transcription thread completion."""
+        self.record_btn.setText("🎤 Start Recording")
+        self.record_btn.setStyleSheet("")
+        self.record_btn.setEnabled(True)
+        self.recording_status.setText("Ready to record")
+        self.level_bar.setValue(0)
+        self.progress_bar.setMaximum(100)
+        self.progress_bar.setValue(100)
+        self.live_thread = None
+
     def _on_progress(self, message: str):
         """Handle progress updates."""
         self.status_label.setText(message)
@@ -384,8 +534,6 @@ class MainWindow(QMainWindow):
         """Copy transcription to clipboard."""
         text = self.output_text.toPlainText()
         if text:
-            from PySide6.QtWidgets import QApplication
-
             QApplication.clipboard().setText(text)
             self.status_label.setText("Copied to clipboard!")
             logger.info("Output copied to clipboard")
@@ -410,6 +558,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         """Handle window close."""
+        # Check file transcription
         if self.transcription_thread and self.transcription_thread.isRunning():
             reply = QMessageBox.question(
                 self,
@@ -424,5 +573,23 @@ class MainWindow(QMainWindow):
                 event.accept()
             else:
                 event.ignore()
-        else:
-            event.accept()
+                return
+
+        # Check live recording
+        if self.live_thread and self.live_thread.isRunning():
+            reply = QMessageBox.question(
+                self,
+                "Recording in Progress",
+                "Recording is in progress. Cancel and exit?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if reply == QMessageBox.Yes:
+                self.live_thread.cancel()
+                self.live_thread.wait(5000)
+                event.accept()
+            else:
+                event.ignore()
+                return
+
+        event.accept()

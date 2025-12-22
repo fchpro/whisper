@@ -5,6 +5,8 @@ from pathlib import Path
 from loguru import logger
 from PySide6.QtCore import QObject, QThread, Signal
 
+from .utils import get_local_model_path
+
 
 class TranscriptionWorker(QObject):
     """Worker that runs transcription in a separate thread."""
@@ -42,7 +44,13 @@ class TranscriptionWorker(QObject):
 
             import whisper
 
-            model = whisper.load_model(self.model_name, device=self.device)
+            # Try to use local model first
+            local_path = get_local_model_path(self.model_name)
+            if local_path:
+                self.progress.emit(f"Loading local model '{self.model_name}'...")
+                model = whisper.load_model(local_path, device=self.device)
+            else:
+                model = whisper.load_model(self.model_name, device=self.device)
 
             if self._is_cancelled:
                 self.error.emit("Cancelled")
