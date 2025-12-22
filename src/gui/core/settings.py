@@ -34,8 +34,8 @@ class Settings:
         KEY_TASK: "transcribe",
         KEY_DEVICE: None,  # Auto-select best
         KEY_INPUT_DEVICE: None,  # System default
-        KEY_LOWERCASE: False,
-        KEY_NO_PERIOD: False,
+        KEY_LOWERCASE: True,
+        KEY_NO_PERIOD: True,
         KEY_HOTKEY: "ctrl+alt+a",
         KEY_MINIMIZE_TO_TRAY: True,
         KEY_START_MINIMIZED: False,
