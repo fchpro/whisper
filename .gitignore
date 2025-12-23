@@ -10,3 +10,8 @@ thumbs.db
 .idea
 
 weights/
+
+# Build artifacts
+dist/
+build/
+*.spec

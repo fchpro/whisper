@@ -32,12 +32,13 @@ dependencies = [
   "tqdm",
   "triton>=2; (platform_machine=='x86_64' and sys_platform=='linux') or sys_platform=='linux2'",
 ]
-optional-dependencies.dev = [ "black", "flake8", "isort", "pytest", "scipy" ]
+optional-dependencies.dev = [ "black", "flake8", "isort", "pillow", "pyinstaller", "pytest", "scipy" ]
 urls = { Homepage = "https://github.com/openai/whisper" }
 scripts.whisper = "whisper.transcribe:cli"
 scripts.whisper-gui = "src.gui.app:run"
 scripts.main = "src.gui.app:run"
 scripts.tests = "scripts.tests:main"
+scripts.build = "scripts.build:main"
 
 [tool.setuptools]
 include-package-data = true
@@ -58,3 +59,9 @@ profile = "black"
 include_trailing_comma = true
 line_length = 88
 multi_line_output = 3
+
+[dependency-groups]
+dev = [
+    "pillow>=12.0.0",
+    "pyinstaller>=6.17.0",
+]
