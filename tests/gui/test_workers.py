@@ -206,3 +206,4 @@ def test_transcription_cancel_before_transcribe(qapp):
     thread.run()
     
     assert "Cancelled" in errors
+

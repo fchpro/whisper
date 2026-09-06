@@ -105,3 +105,4 @@ class FontConfig:
         family = cls.get_first_available(cls.SYSTEM_FONTS)
         monospace = cls.get_first_available(cls.MONOSPACE_FONTS)
         return cls(family=family, monospace_family=monospace)
+

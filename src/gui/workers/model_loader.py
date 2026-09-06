@@ -44,3 +44,4 @@ class ModelLoaderThread(QThread):
         except Exception as e:
             logger.error(f"Failed to load model: {e}")
             self.error.emit(str(e))
+

@@ -75,3 +75,4 @@ def test_settings_font_size(settings):
     
     settings.set_font_size(14)
     assert settings.get_font_size() == 14
+

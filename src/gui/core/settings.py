@@ -216,3 +216,4 @@ def get_settings() -> Settings:
     if _settings is None:
         _settings = Settings()
     return _settings
+

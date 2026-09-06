@@ -686,3 +686,4 @@ LAVENDER_PALETTE = ColorPalette(
     input_bg="#ffffff",
     input_border="#d8b4fe",
 )
+

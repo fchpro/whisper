@@ -80,3 +80,4 @@ __all__ = [
     "GITHUB_DARK",
     "MIDNIGHT_PURPLE",
 ]
+

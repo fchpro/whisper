@@ -109,3 +109,4 @@ def test_main_window_detects_cpu_and_gpu(main_window):
         pytest.skip("CUDA not available on this machine")
 
     assert "cuda" in device_ids
+

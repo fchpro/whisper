@@ -70,3 +70,4 @@ def play_transcription_complete() -> None:
         daemon=True,
     )
     t.start()
+

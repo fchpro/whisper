@@ -74,3 +74,4 @@ def test_sound_functions_dont_block():
     
     # Functions should return almost immediately (< 100ms)
     assert elapsed < 0.1
+

@@ -967,3 +967,4 @@ class MainWindow(QMainWindow):
         self.tray_icon.hide()
 
         event.accept()
+

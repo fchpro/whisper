@@ -459,3 +459,4 @@ def set_theme(theme: Theme) -> None:
     """Set the current theme instance."""
     global _current_theme
     _current_theme = theme
+

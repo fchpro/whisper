@@ -124,3 +124,4 @@ class GlobalHotkeyManager(QObject):
         """Handle hotkey press."""
         if name == "toggle_recording":
             self.toggle_recording.emit()
+

@@ -173,3 +173,4 @@ def test_get_theme_singleton(qapp):
     theme2 = get_theme()
     
     assert theme1 is theme2
+

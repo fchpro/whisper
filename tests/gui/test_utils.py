@@ -64,3 +64,4 @@ def test_cpu_and_gpu_detection():
     if torch.cuda.is_available():
         assert "cuda" in device_ids, "GPU should be in available devices when CUDA is available"
         assert len(devices) >= 2, "Should have at least CPU and GPU when CUDA is available"
+

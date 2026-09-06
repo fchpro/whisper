@@ -155,3 +155,4 @@ def refresh_input_devices() -> list[tuple[str, int | None]]:
         logger.warning(f"Could not refresh audio devices: {e}")
     
     return get_input_devices()
+

@@ -238,3 +238,4 @@ class LiveTranscriptionThread(QThread):
         """Cancel without transcription."""
         with self._stop_lock:
             self._should_stop = True
+

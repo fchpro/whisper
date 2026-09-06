@@ -88,3 +88,4 @@ class TranscriptionThread(QThread):
         except Exception as e:
             logger.error(f"Transcription error: {e}")
             self.error.emit(str(e))
+
